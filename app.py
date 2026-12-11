@@ -4,17 +4,31 @@ import pdfplumber
 from io import BytesIO
 import re
 import os
-from groq import Groq
+from google import genai
+from google.genai import types
 
 # -------------------- APP SETUP --------------------
 
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- GROQ CONFIG --------------------
+# -------------------- GEMINI CONFIG --------------------
 
-client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-MODEL_NAME = "qwen/qwen3.8-27b"
+client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+MODEL_NAME = os.environ.get("GEMINI_MODEL", "gemini-4-carbon")
+
+# Criminal/cyber law questions can trip default filters; relax to high-only blocking
+SAFETY = [
+    types.SafetySetting(category=c, threshold="BLOCK_ONLY_HIGH")
+    for c in (
+        "HARM_CATEGORY_HARASSMENT",
+        "HARM_CATEGORY_HATE_SPEECH",
+        "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+        "HARM_CATEGORY_DANGEROUS_CONTENT",
+    )
+]
+
+SYSTEM_PROMPT = "You are a professional general legal assistant AI."
 
 # -------------------- UTILS --------------------
 
@@ -82,26 +96,30 @@ User query:
         else:
             prompt = query
 
-        response = client.chat.completions.create(
+        response = client.models.generate_content(
             model=MODEL_NAME,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a professional general legal assistant AI."
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            temperature=0.3,
-            max_tokens=1200
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                temperature=0.3,
+                max_output_tokens=4096,
+                safety_settings=SAFETY,
+            ),
         )
 
-        return clean_markdown(response.choices[0].message.content)
+        text = response.text
+        if not text:
+            print(
+                "[WARN] Empty Gemini response:",
+                response.prompt_feedback,
+                [c.finish_reason for c in (response.candidates or [])],
+            )
+            return "⚠️ I couldn't generate a response. Please rephrase your query."
+
+        return clean_markdown(text)
 
     except Exception as e:
-        print("[ERROR] Groq API failure:", e)
+        print("[ERROR] Gemini API failure:", e)
         return "⚠️ AI service temporarily unavailable."
 
 # -------------------- ROUTE --------------------
@@ -157,7 +175,7 @@ For **contract drafting or deep contract analysis**, use:
 
 What would you like help with? """
 
-# -------- AI HANDLING --------
+        # -------- AI HANDLING --------
         else:
             if pdf_text:
                 combined = f"""
@@ -188,4 +206,3 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
-
