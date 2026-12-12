@@ -4,29 +4,49 @@ import pdfplumber
 from io import BytesIO
 import re
 import os
-from google import genai
-from google.genai import types
+from openai import OpenAI
 
 # -------------------- APP SETUP --------------------
 
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- GEMINI CONFIG --------------------
+# -------------------- OPENROUTER CONFIG --------------------
+# Render env vars:  OPENROUTER_API_KEY (required)
+#                   OPENROUTER_MODEL   (optional, default openrouter/free = auto-picks a free model)
 
-client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
-MODEL_NAME = os.environ.get("GEMINI_MODEL", "gemini-4-carbon")
+API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
+MODEL_NAME = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip()
 
-# Criminal/cyber law questions can trip default filters; relax to high-only blocking
-SAFETY = [
-    types.SafetySetting(category=c, threshold="BLOCK_ONLY_HIGH")
-    for c in (
-        "HARM_CATEGORY_HARASSMENT",
-        "HARM_CATEGORY_HATE_SPEECH",
-        "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-        "HARM_CATEGORY_DANGEROUS_CONTENT",
-    )
-]
+if not API_KEY:
+    print("[WARN] OPENROUTER_API_KEY is not set")
+
+client = OpenAI(
+    api_key=API_KEY or "missing",
+    base_url="https://openrouter.ai/api/v1",
+    timeout=60,
+    max_retries=0,
+)
+
+
+def call_llm(system_prompt: str, user_prompt: str) -> str:
+    """Returns the model text, or "" on any failure."""
+    try:
+        r = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.3,
+            max_tokens=4096,
+        )
+        text = (r.choices[0].message.content or "") if r.choices else ""
+        # strip reasoning blocks some models emit
+        return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    except Exception as e:
+        print("[ERROR] OpenRouter failure:", repr(e)[:300])
+        return ""
 
 SYSTEM_PROMPT = "You are a professional general legal assistant AI."
 
@@ -96,30 +116,14 @@ User query:
         else:
             prompt = query
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                temperature=0.3,
-                max_output_tokens=4096,
-                safety_settings=SAFETY,
-            ),
-        )
-
-        text = response.text
+        text = call_llm(SYSTEM_PROMPT, prompt)
         if not text:
-            print(
-                "[WARN] Empty Gemini response:",
-                response.prompt_feedback,
-                [c.finish_reason for c in (response.candidates or [])],
-            )
-            return "⚠️ I couldn't generate a response. Please rephrase your query."
+            return "⚠️ AI service temporarily unavailable."
 
         return clean_markdown(text)
 
     except Exception as e:
-        print("[ERROR] Gemini API failure:", e)
+        print("[ERROR] LLM failure:", e)
         return "⚠️ AI service temporarily unavailable."
 
 # -------------------- ROUTE --------------------
