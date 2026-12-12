@@ -3,4 +3,4 @@ flask-cors
 pdfplumber
 gunicorn
 requests
-google-genai
+openai
