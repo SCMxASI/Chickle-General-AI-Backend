@@ -16,7 +16,7 @@ CORS(app)
 #                   OPENROUTER_MODEL   (optional, default openrouter/free = auto-picks a free model)
 
 API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
-MODEL_NAME = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip()
+MODEL_NAME = os.environ.get("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free").strip()
 
 if not API_KEY:
     print("[WARN] OPENROUTER_API_KEY is not set")
